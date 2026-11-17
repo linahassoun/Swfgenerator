@@ -6,6 +6,7 @@ It contains no climate/EPW/DDY algorithms.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from typing import List, Optional
 
@@ -40,6 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--config", required=True, help="Path to a YAML workflow config.")
         sp.add_argument("--dry-run", action="store_true",
                         help="Print the stage commands without executing them.")
+        sp.add_argument("--gwl", action="append", metavar="GWL",
+                        help="Run only these global warming levels (e.g. gwl2.0 or 2.0). "
+                             "Repeat the option or comma-separate; overrides scenario.gwls "
+                             "from the config.")
         force = sp.add_mutually_exclusive_group()
         force.add_argument("--force", action="store_true",
                            help="Overwrite existing outputs (default: do not overwrite).")
@@ -51,12 +56,31 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _parse_gwls(values: Optional[List[str]]) -> List[str]:
+    """Normalise --gwl values ("2.0", "gwl2.0", "gwl1.5,gwl2.0") to ["gwl2.0", ...]."""
+    out: List[str] = []
+    for value in values or []:
+        for part in value.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            state = part if part.startswith("gwl") else f"gwl{part}"
+            if not re.fullmatch(r"gwl\d+(\.\d+)?", state):
+                raise ConfigError(f"Invalid --gwl value '{part}' (expected e.g. gwl2.0 or 2.0)")
+            if state not in out:
+                out.append(state)
+    return out
+
+
 def _run_stage(name: str, args: argparse.Namespace) -> int:
     try:
         cfg = load_config(args.config)
+        gwl_override = _parse_gwls(getattr(args, "gwl", None))
     except ConfigError as exc:
         print(f"[ERROR] config: {exc}", file=sys.stderr)
         return 2
+    if gwl_override:
+        cfg.gwls = gwl_override
     force = bool(getattr(args, "force", False) or getattr(args, "overwrite", False))
     try:
         STAGES[name](cfg, dry_run=bool(args.dry_run), force=force)
