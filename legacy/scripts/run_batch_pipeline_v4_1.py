@@ -166,12 +166,21 @@ def main() -> int:
     p.add_argument("--xmy-peak-window-days", type=int, default=3)
     p.add_argument("--xmy-peak-secondary-window-days", type=int, default=5)
     p.add_argument("--xmy-min-heatwave-duration-days", type=int, default=3)
+    p.add_argument("--xmy-selector-set", choices=["cdh-windows", "heat-dimensions", "both"], default="cdh-windows",
+                   help="XMY selector set(s) to run. cdh-windows = --profiles (unchanged default).")
+    p.add_argument("--station-elevation-m", type=float, default=None,
+                   help="Used by the heat-dimensions set for the >=800 m local hot-day base.")
     args = p.parse_args()
 
     stations = [s.lower() for s in split_csv(args.stations)]
     gwls = [g.lower() for g in split_csv(args.gwls)]
-    profiles = split_csv(args.profiles)
-    profile_list = ",".join(profiles)
+    HD_PROFILES = ["heatdims_seasonal_warm", "heatdims_intensity_3day", "heatdims_persistence_hotspell",
+                   "heatdims_hot_day_count", "heatdims_night_persistence", "heatdims_night_intensity"]
+    run_cdh = args.xmy_selector_set in ("cdh-windows", "both")
+    run_hd = args.xmy_selector_set in ("heat-dimensions", "both")
+    cdh_profiles = split_csv(args.profiles) if run_cdh else []
+    profiles = cdh_profiles + (HD_PROFILES if run_hd else [])
+    profile_list = ",".join(cdh_profiles)
     target_vars = ["tas", "hurs", "rsds", "tasmax", "tasmin"]
     ref_vars = ["tas", "hurs", "rsds"]
     core_vars = ["tas", "hurs", "rsds"]
@@ -333,7 +342,8 @@ def main() -> int:
                      "--target-tasmax", parsed_ch2025(station,"tasmax",target_state),
                      "--target-tasmin", parsed_ch2025(station,"tasmin",target_state),
                      "--common-chains", common], args.dry_run)
-                run([py(), "07_select_xmy_profiles_from_candidate_pool_v4_1.py",
+                if run_cdh:
+                  run([py(), "07_select_xmy_profiles_from_candidate_pool_v4_1.py",
                      "--candidate-pool", pool,
                      "--candidate-daily-summary", daily_sum,
                      "--profiles", profile_list,
@@ -344,6 +354,16 @@ def main() -> int:
                      "--peak-window-days", str(args.xmy_peak_window_days),
                      "--peak-secondary-window-days", str(args.xmy_peak_secondary_window_days),
                      "--min-heatwave-duration-days", str(args.xmy_min_heatwave_duration_days)], args.dry_run)
+                if run_hd:
+                    hd_cmd = [py(), "07b_select_xmy_heat_dimensions_v4_1.py",
+                              "--candidate-pool", pool, "--candidate-daily-summary", daily_sum,
+                              "--min-days", str(args.xmy_min_heatwave_duration_days),
+                              "--hourly-obs", hourly,
+                              "--baseline-start-year", str(args.baseline_start_year),
+                              "--baseline-end-year", str(args.baseline_end_year)]
+                    if args.station_elevation_m is not None:
+                        hd_cmd += ["--elevation-m", str(args.station_elevation_m)]
+                    run(hd_cmd, args.dry_run)
 
                 # 7) Comparison
                 fry = f"data_processed/fry/fry_{station}_{args.ref_state}_to_{target_state}_v4.csv"
@@ -396,7 +416,9 @@ def main() -> int:
                 # 9) Run summary for frontend
                 run_id = f"run_{station}_{target_state.replace('.', '_')}"
                 out_json = f"outputs/run_{station}_{target_state}/run_summary.json"
-                xmy_sel = f"data_processed/xmy/xmy_profiles_{station}_{args.ref_state}_to_{target_state}_v4_selections.csv"
+                xmy_sel = (f"data_processed/xmy/xmy_profiles_{station}_{args.ref_state}_to_{target_state}_v4_selections.csv"
+                           if run_cdh else
+                           f"data_processed/xmy/xmy_heatdims_{station}_{args.ref_state}_to_{target_state}_v4_selections.csv")
                 fry_sel = f"data_processed/fry/fry_{station}_{args.ref_state}_to_{target_state}_v4_selection.csv"
                 cap_json = f"data_processed/station_capability/station_capability_{station}_{args.ref_state}_to_{target_state}_v4.json"
                 # station/GWL-specific comparison CSV created above

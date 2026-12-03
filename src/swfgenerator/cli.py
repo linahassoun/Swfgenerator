@@ -11,7 +11,7 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .config import ConfigError, load_config
+from .config import SELECTOR_SETS, ConfigError, load_config
 from .epw_ddy import EpwDdyError, stage_per_epw_ddy
 from .orchestrator import STAGES, OrchestratorError
 from .registry import (DEFAULT_GWLS, RegistryError, config_for_station, ensure_reference_files,
@@ -49,6 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Run only these global warming levels (e.g. gwl2.0 or 2.0). "
                              "Repeat the option or comma-separate; overrides scenario.gwls "
                              "from the config.")
+        sp.add_argument("--selector-set", choices=SELECTOR_SETS, default=None,
+                        help="XMY selector set: cdh-windows (default), heat-dimensions or both. "
+                             "Overrides selector_set in the config.")
         force = sp.add_mutually_exclusive_group()
         force.add_argument("--force", action="store_true",
                            help="Overwrite existing outputs (default: do not overwrite).")
@@ -63,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--gwl", action="append", metavar="GWL",
                     help="Run only these global warming levels (default: " + ", ".join(DEFAULT_GWLS) +
                          "). Repeat the option or comma-separate.")
+    st.add_argument("--selector-set", choices=SELECTOR_SETS, default="cdh-windows",
+                    help="XMY selector set: cdh-windows (default), heat-dimensions or both.")
     st.add_argument("--dry-run", action="store_true",
                     help="Print the stage commands (and any download) without executing them.")
     st_force = st.add_mutually_exclusive_group()
@@ -87,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--config", required=True, help="Path to a YAML workflow config.")
     pe.add_argument("--mode", choices=["chain", "single-year", "both"], default="both")
     pe.add_argument("--gwl", action="append", metavar="GWL")
+    pe.add_argument("--selector-set", choices=SELECTOR_SETS, default=None,
+                    help="XMY selector set: cdh-windows, heat-dimensions or both (default: config).")
     pe.add_argument("--dry-run", action="store_true")
     pe.add_argument("--force", action="store_true", help="Overwrite existing per-EPW DDYs.")
 
@@ -121,6 +128,8 @@ def _run_stage(name: str, args: argparse.Namespace) -> int:
         return 2
     if gwl_override:
         cfg.gwls = gwl_override
+    if getattr(args, "selector_set", None):
+        cfg.selector_set = args.selector_set
     force = bool(getattr(args, "force", False) or getattr(args, "overwrite", False))
     try:
         STAGES[name](cfg, dry_run=bool(args.dry_run), force=force)
@@ -156,6 +165,7 @@ def _run_station(args: argparse.Namespace) -> int:
         ensure_reference_files(entry, dry_run=dry_run, verify=not args.no_verify)
         ensure_station_metadata(entry, dry_run=dry_run, refresh=args.refresh_metadata)
         cfg = config_for_station(entry, gwls, baseline=registry.baseline)
+        cfg.selector_set = args.selector_set
     except (RegistryError, ConfigError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
@@ -211,6 +221,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         if gwls:
             cfg.gwls = gwls
+        if args.selector_set:
+            cfg.selector_set = args.selector_set
         return _per_epw(cfg, args.mode, dry_run=args.dry_run, force=args.force)
 
     if args.command == "info":
@@ -226,6 +238,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "ref_state": cfg.ref_state,
             "gwls": cfg.gwls,
             "profiles": cfg.profiles,
+            "selector_set": cfg.selector_set,
             "data_source_mode": cfg.data_source_mode,
             "cache": {"enabled": cfg.cache_enabled, "dir": str(cfg.cache_dir),
                       "refresh": cfg.cache_refresh},

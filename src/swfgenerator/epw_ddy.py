@@ -39,6 +39,17 @@ from .stations import resolve_reference_ddy
 MODES = ("chain", "single-year")
 SINGLE_YEAR_LABEL = "single-year-epw"
 
+HEATDIMS_PROFILES = ["heatdims_seasonal_warm", "heatdims_intensity_3day",
+                     "heatdims_persistence_hotspell", "heatdims_hot_day_count",
+                     "heatdims_night_persistence", "heatdims_night_intensity"]
+
+
+def xmy_profiles(cfg):
+    """XMY profile names for the configured selector set(s)."""
+    sel = getattr(cfg, "selector_set", "cdh-windows")
+    return (list(cfg.profiles) if sel in ("cdh-windows", "both") else []) + \
+           (HEATDIMS_PROFILES if sel in ("heat-dimensions", "both") else [])
+
 # EPW data-line columns (0-based), EnergyPlus Auxiliary Programs, "Data Fields".
 _EPW_COLS = {"month": 1, "day": 2, "hour": 3, "DB": 6, "DP": 7, "RH": 8, "P": 9,
              "GHI": 13, "WD": 20, "WS": 21}
@@ -98,7 +109,7 @@ def plan_epws(cfg: Config) -> List[Plan]:
     plans = []
     for gwl in cfg.gwls:
         state = _state(gwl)
-        for profile in ["fry", *cfg.profiles]:
+        for profile in ["fry", *xmy_profiles(cfg)]:
             stem = f"{profile}_{cfg.station.code}_{cfg.ref_state}_to_{state}"
             plans.append(Plan(epw_dir(cfg) / f"{stem}.epw", profile, state, stem))
     return plans
