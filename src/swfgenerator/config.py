@@ -64,8 +64,19 @@ class Config:
     db_bin_width_c: float
     allow_reference_fallback: bool
     timestamp_semantics: str
+    selector_set: str = "cdh-windows"
     raw: Dict[str, Any] = field(default_factory=dict)
     reserved: Dict[str, Any] = field(default_factory=dict)
+
+
+SELECTOR_SETS = ("cdh-windows", "heat-dimensions", "both")
+
+
+def _selector_set(value: Any) -> str:
+    value = str(value)
+    if value not in SELECTOR_SETS:
+        raise ConfigError(f"selector_set must be one of {SELECTOR_SETS}, got '{value}'")
+    return value
 
 
 def _require(d: Dict[str, Any], key: str, ctx: str) -> Any:
@@ -147,6 +158,7 @@ def load_config(path: str | Path) -> Config:
         allow_reference_fallback=bool(fallback.get("allow", False)),
         timestamp_semantics=str(design.get("timestamp_semantics",
                                             "hour_ending_local_standard_time")),
+        selector_set=_selector_set(raw.get("selector_set", "cdh-windows")),
         raw=raw,
         reserved=reserved,
     )

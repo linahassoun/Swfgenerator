@@ -59,6 +59,8 @@ def _batch_command(cfg: Config, *, skip_existing: bool, dry_run: bool) -> Comman
         "--gwls", ",".join(_gwl_to_state(g) for g in cfg.gwls),
         "--ref-state", cfg.ref_state,
         "--profiles", ",".join(cfg.profiles),
+        "--xmy-selector-set", cfg.selector_set,
+        "--station-elevation-m", str(cfg.station.elevation_m),
         "--baseline-start-year", str(cfg.baseline_start_year),
         "--baseline-end-year", str(cfg.baseline_end_year),
     ]
