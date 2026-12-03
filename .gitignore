@@ -34,3 +34,8 @@ frontend/public/
 # Keep the versioned reference design-day templates despite *.ddy above
 !data/reference/**/*.ddy
 !src/swfgenerator/resources/reference/**/*.ddy
+
+logs/
+configs/generated/
+logs_*.txt
+run_log*.txt

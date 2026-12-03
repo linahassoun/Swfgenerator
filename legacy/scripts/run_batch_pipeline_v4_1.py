@@ -150,7 +150,8 @@ def main() -> int:
     p.add_argument("--continue-on-error", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--refresh-station-catalog", action="store_true", help="Refresh frontend/data/stations_catalog.json from CH2025 STAC before the batch run.")
-    p.add_argument("--cloudcover-mode", choices=["auto", "skip", "required"], default="auto", help="Fetch/merge cloud cover before candidate generation. auto = try visual then satellite CFC then fallback; required = fail if no visual/CFC source works; skip = do not run cloud-cover auxiliary layer.")
+    p.add_argument("--cloudcover-mode", choices=["auto", "skip", "required"], default="auto", help="Fetch/merge cloud cover before candidate generation. auto = try the station's visual observations (then satellite CFC if --cloudcover-satellite is given), then fallback; required = fail if no enabled source works; skip = do not run cloud-cover auxiliary layer.")
+    p.add_argument("--cloudcover-satellite", action="store_true", help="Also try satellite-derived Cloud Fractional Cover (CFC) for stations without visual cloud observations. Off by default: the CFC download is about 27 GB, needs 'pip install xarray netCDF4', covers 2004-2020 only, and in the checked runs the cloud columns never reached the EPW or DDY files.")
     p.add_argument("--cloudcover-granularity", default="d", choices=["h", "d", "m", "y"], help="Granularity for visual-observation cloud-cover fetch; default daily.")
     p.add_argument("--cfc-frequency", default="h", choices=["h", "d", "m", "y"], help="Satellite CFC frequency. Hourly CFC is attempted as monthly NetCDF assets.")
     p.add_argument("--cfc-max-files", type=int, default=0, help="Safety cap for satellite CFC downloads; 0 = no cap.")
@@ -179,6 +180,7 @@ def main() -> int:
         run([py(), "00_discover_ch2025_stations_v4_1.py", "--output", "frontend/data/stations_catalog.json"], args.dry_run)
 
     failures = []
+    cloud_unavailable = set()  # stations whose cloud layer failed once in this run; not retried for every GWL
     for station in stations:
         for target_state in gwls:
             try:
@@ -224,13 +226,13 @@ def main() -> int:
 
                 # 3b) Optional cloud-cover auxiliary layer. Cloud cover is not part of the
                 #     core automatic station hourly file for many stations. The runner now tries:
-                #       visual observations -> satellite CFC -> documented fallback.
+                #       visual observations -> satellite CFC (only with --cloudcover-satellite) -> documented fallback.
                 hourly_base = hourly
                 hourly_cloud = f"data_processed/hourly_obs/hourly_obs_{station}_v4_cloud.csv"
                 cloud_parsed = f"data_processed/cloudcover/cloudcover_obs_{station}_v4.csv"
                 cloud_cfc = f"data_processed/cloudcover/cloudcover_cfc_{station}_v4.csv"
                 cfc_manifest = f"cache/meteoswiss_cfc/{args.cfc_frequency}/{args.baseline_start_year}-{args.baseline_end_year}/cfc_fetch_manifest.json"
-                if args.cloudcover_mode != "skip":
+                if args.cloudcover_mode != "skip" and station not in cloud_unavailable:
                     cloud_errors = []
                     try:
                         if not (args.skip_existing and Path(hourly_cloud).exists()):
@@ -256,7 +258,7 @@ def main() -> int:
                                 cloud_errors.append("target station has no visual-observation cloud-cover asset")
 
                             # Source B: satellite-derived Cloud Fractional Cover (CFC), by station lat/lon.
-                            if not Path(hourly_cloud).exists() and not args.dry_run:
+                            if args.cloudcover_satellite and not Path(hourly_cloud).exists() and not args.dry_run:
                                 try:
                                     station_meta_for_cfc = ensure_station_metadata(station, dry_run=args.dry_run)
                                 except Exception as meta_exc:
@@ -286,6 +288,8 @@ def main() -> int:
                                                 "--output-format", "csv"], args.dry_run)
                                             if not ok_cfc_merge:
                                                 cloud_errors.append("satellite CFC merge failed")
+                            elif not args.cloudcover_satellite and not Path(hourly_cloud).exists() and not args.dry_run:
+                                cloud_errors.append("satellite CFC not enabled (use --cloudcover-satellite)")
                         if Path(hourly_cloud).exists() or args.dry_run:
                             hourly = hourly_cloud
                             log(f"[INFO] Using cloud-cover-enriched hourly backbone: {hourly}")
@@ -294,11 +298,15 @@ def main() -> int:
                         else:
                             log(f"[WARN] Cloud-cover auxiliary layer unavailable for {station.upper()}; continuing with fallback sky-cover handling. Reasons: {'; '.join(cloud_errors)}")
                             hourly = hourly_base
+                            cloud_unavailable.add(station)
                     except Exception as cloud_exc:
                         if args.cloudcover_mode == "required":
                             raise
                         log(f"[WARN] Cloud-cover auxiliary layer unavailable for {station.upper()}; continuing with fallback sky-cover handling. Reason: {cloud_exc}")
                         hourly = hourly_base
+                        cloud_unavailable.add(station)
+                elif args.cloudcover_mode != "skip":
+                    log(f"[INFO] Cloud-cover layer already found unavailable for {station.upper()} in this run; using fallback sky-cover handling.")
 
                 # 4) Capability matrix
                 run([py(), "01_station_capability_matrix_v4.py", "--station", station, "--ref-state", args.ref_state, "--target-state", target_state, "--hourly-obs", hourly], args.dry_run)

@@ -157,16 +157,27 @@ def stage_write_epw(cfg: Config, *, dry_run: bool, force: bool) -> None:
     _run(_batch_command(cfg, skip_existing=not force, dry_run=dry_run), dry_run=dry_run)
 
 
+# Files 09b writes for one --out-prefix. A GWL counts as done only when all of them
+# exist, so a run interrupted mid-write is regenerated and not mistaken for finished.
+_DDY_OUTPUT_SUFFIXES = ("_design_conditions.json", ".ddy", "_validation.md")
+
+
+def _design_conditions_done(out: Path, prefix: str) -> bool:
+    return all((out / f"{prefix}{suffix}").is_file() for suffix in _DDY_OUTPUT_SUFFIXES)
+
+
 def stage_design_conditions(cfg: Config, *, dry_run: bool, force: bool) -> None:
-    for cmd in _design_conditions_commands(cfg):
-        out = cfg.output_root / "design_conditions"
-        # Overwrite guard: 09b writes <prefix>.ddy etc.; refuse to clobber unless --force.
-        if not force and not dry_run:
-            existing = list(out.glob(f"{cfg.station.code}_*_design_conditions.json"))
-            if existing:
-                raise OrchestratorError(
-                    f"Design-condition outputs already exist in {out}. Re-run with "
-                    "--force/--overwrite to regenerate.")
+    out = cfg.output_root / "design_conditions"
+    # _design_conditions_commands() yields one command per entry of cfg.gwls, in order.
+    for gwl, cmd in zip(cfg.gwls, _design_conditions_commands(cfg)):
+        prefix = f"{cfg.station.code}_{_gwl_to_state(gwl)}"
+        # Overwrite guard, checked per output prefix (station + GWL). It used to match
+        # every GWL of the station, so after the first GWL was written the next one
+        # aborted the whole stage. Finished GWLs are skipped; --force regenerates them.
+        if not force and not dry_run and _design_conditions_done(out, prefix):
+            print(f"[skip] {prefix}: design conditions already exist in {out}. "
+                  "Use --force/--overwrite to regenerate.")
+            continue
         _run(cmd, dry_run=dry_run)
 
 
