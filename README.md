@@ -88,7 +88,7 @@ which are generated:
 | Set | Selectors | Output prefix |
 |---|---|---|
 | `cdh-windows` (default) | `seasonal_warm`, `peak_event`, `sustained_heat`, `nocturnal_heat` (see below) | none, e.g. `peak_event_...` |
-| `heat-dimensions` | `seasonal_warm`, `intensity_3day`, `persistence_hotspell`, `hot_day_count`, `night_persistence`, `night_intensity` (see below) | `heatdims_` |
+| `heat-dimensions` | `seasonal_warm`, `intensity_3day`, `persistence_hotspell`, `hot_day_count`, `night_persistence`, `night_intensity`, `tropical_night_count` (see below) | `heatdims_` |
 | `both` | all of the above | both prefixes |
 
 ```bash
@@ -114,10 +114,12 @@ tropical night has a daily minimum >= 20 C, and an event lasts at least 3 days.
 - `hot_day_count`: number of hot days.
 - `night_persistence`: longest run of consecutive tropical nights.
 - `night_intensity`: highest mean of the daily minimum over 3 consecutive nights.
+- `tropical_night_count`: number of tropical nights.
 
 Ties at rank 1 are resolved in this order: first a within-dimension secondary (second-longest
 run for `persistence_hotspell` and `night_persistence`, number of distinct hot episodes for
-`hot_day_count`; the other selectors are continuous and have none), then model-chain name
+`hot_day_count`, number of distinct runs of at least 3 tropical nights for
+`tropical_night_count`; the other selectors are continuous and have none), then model-chain name
 and observed year in ascending order. Every rank-1 tie is recorded in the manifest.
 
 Stations at 800 m or above are meant to use the P93 of the observed June-August daily

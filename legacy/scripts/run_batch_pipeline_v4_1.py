@@ -182,7 +182,8 @@ def main() -> int:
     stations = [s.lower() for s in split_csv(args.stations)]
     gwls = [g.lower() for g in split_csv(args.gwls)]
     HD_PROFILES = ["heatdims_seasonal_warm", "heatdims_intensity_3day", "heatdims_persistence_hotspell",
-                   "heatdims_hot_day_count", "heatdims_night_persistence", "heatdims_night_intensity"]
+                   "heatdims_hot_day_count", "heatdims_night_persistence", "heatdims_night_intensity",
+                   "heatdims_tropical_night_count"]
     run_cdh = args.xmy_selector_set in ("cdh-windows", "both")
     run_hd = args.xmy_selector_set in ("heat-dimensions", "both")
     cdh_profiles = split_csv(args.profiles) if run_cdh else []

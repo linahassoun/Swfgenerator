@@ -48,6 +48,26 @@ def test_each_selector_and_ties():
     assert M.loc[M.model_chain == "C", "tropical_night_count"].iloc[0] == 12
 
 
+def test_tropical_night_count_and_tie():
+    cy = {}
+    # A: 12 tropical nights in one run; B: 12 in two runs -> wins the tie; C: fewer nights
+    tm, tn = base_arrays(); tn[10:22] = 21; cy[("A", 2003)] = (tm, tn)
+    tm, tn = base_arrays(); tn[10:16] = 21; tn[40:46] = 21; cy[("B", 2003)] = (tm, tn)
+    tm, tn = base_arrays(); tn[10:21] = 21; cy[("C", 2003)] = (tm, tn)
+    M = hd.daily_metrics(make_daily(cy), 25.0, 3, [6, 7, 8])
+    metric, sec, *_ = hd.SELECTORS["heatdims_tropical_night_count"]
+    top = hd.ordered(M, metric, sec).iloc[0]
+    assert (top.model_chain, top.tropical_night_count, top.tropical_night_episodes) == ("B", 12, 2)
+    assert hd.tie_report(M, metric, sec)["resolved_by"] == "within-dimension secondary"
+
+
+def test_profile_lists_match_selectors():
+    from swfgenerator.epw_ddy import HEATDIMS_PROFILES
+    batch = (SCRIPTS / "run_batch_pipeline_v4_1.py").read_text(encoding="utf-8")
+    assert set(HEATDIMS_PROFILES) == set(hd.SELECTORS)
+    assert all(f'"{p}"' in batch for p in hd.SELECTORS)
+
+
 def test_full_tie_resolved_by_name_then_year():
     cy = {}
     for c in ["Z", "A"]:

@@ -41,7 +41,8 @@ SINGLE_YEAR_LABEL = "single-year-epw"
 
 HEATDIMS_PROFILES = ["heatdims_seasonal_warm", "heatdims_intensity_3day",
                      "heatdims_persistence_hotspell", "heatdims_hot_day_count",
-                     "heatdims_night_persistence", "heatdims_night_intensity"]
+                     "heatdims_night_persistence", "heatdims_night_intensity",
+                     "heatdims_tropical_night_count"]
 
 
 def xmy_profiles(cfg):

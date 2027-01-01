@@ -17,6 +17,7 @@ All thresholds follow MeteoSwiss / CH2025 definitions (summer = JJA, daily resol
   heatdims_hot_day_count          number of days with Tmean >= base
   heatdims_night_persistence      longest run of consecutive tropical nights (Tmin >= 20 C)
   heatdims_night_intensity        highest 3-night running mean of daily Tmin
+  heatdims_tropical_night_count   number of tropical nights (Tmin >= 20 C)
 
 Rank 1 only. Tie-break: (1) within-dimension secondary, (2) chain name ascending then
 observed year ascending. Every rank-1 tie is written to the manifest.
@@ -48,9 +49,10 @@ SELECTORS: Dict[str, Tuple[str, Optional[str], str, str]] = {
     "heatdims_hot_day_count": ("hot_day_count", "hot_episodes", "number of days with Tmean >= base", "days"),
     "heatdims_night_persistence": ("night_persistence", "night_run_2nd", "longest run of consecutive tropical nights (Tmin >= 20 C)", "nights"),
     "heatdims_night_intensity": ("night_intensity", None, "highest 3-night mean of daily Tmin", "degC"),
+    "heatdims_tropical_night_count": ("tropical_night_count", "tropical_night_episodes", "number of tropical nights (Tmin >= 20 C)", "nights"),
 }
 SET_DESCRIPTION = ("One selector per dimension of heat extremeness (intensity, persistence, frequency, "
-                   "night persistence, night intensity, seasonal burden), MeteoSwiss-based thresholds.")
+                   "night persistence, night intensity, night frequency, seasonal burden), MeteoSwiss-based thresholds.")
 
 
 def _load_mod07():
@@ -96,7 +98,8 @@ def daily_metrics(daily: pd.DataFrame, base_c: float, min_days: int, warm_months
         ev = runs(hot)
         long1, long2 = top_two([e - s for s, e in ev])
         trop = tn >= TROPICAL_NIGHT_C
-        n1, n2 = top_two([e - s for s, e in runs(trop)])
+        tn_runs = runs(trop)
+        n1, n2 = top_two([e - s for s, e in tn_runs])
         rows.append({
             "model_chain": str(chain), "source_year": int(year),
             "intensity_3day": rolling_mean_max(tm, 3),
@@ -105,8 +108,9 @@ def daily_metrics(daily: pd.DataFrame, base_c: float, min_days: int, warm_months
             "hot_episodes": sum(1 for s, e in ev if e - s >= min_days),
             "night_persistence": n1, "night_run_2nd": n2,
             "night_intensity": rolling_mean_max(tn, 3),
-            # reported indicators (not selectors)
             "tropical_night_count": int(trop.sum()),
+            "tropical_night_episodes": sum(1 for s, e in tn_runs if e - s >= min_days),
+            # reported indicators (not selectors)
             "night_excess_degC": float(np.sum(np.clip(tn - TROPICAL_NIGHT_C, 0, None))),
             "tmax_ge_30_days": int((tmx >= 30.0).sum()),
             "event_total_excess_degC_days": float(max(
