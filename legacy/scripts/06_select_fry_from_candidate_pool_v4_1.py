@@ -218,6 +218,8 @@ def stream_selected_hourly(candidate_pool_path: Path, selected_months: pd.DataFr
         "windDir": ["windDir_retained", "windDir_future", "windDir"],
         "horizIR": ["horizIR_retained", "horizIR_future", "horizIR"],
         "cloudcover": ["cloudcover_retained", "cloudcover_future", "cloudcover"],
+        "total_sky_cover_tenths": ["total_sky_cover_tenths_future", "total_sky_cover_tenths_retained", "total_sky_cover_tenths"],
+        "opaque_sky_cover_tenths": ["opaque_sky_cover_tenths_future", "opaque_sky_cover_tenths_retained", "opaque_sky_cover_tenths"],
         "dhi_obs": ["dhi_retained", "dhi_future", "dhi"],
     }.items():
         col = choose_col(fry, candidates)

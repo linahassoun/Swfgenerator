@@ -103,6 +103,10 @@ FIELD_POLICY = {
 }
 
 DEFAULT_MORPHED_FIELDS = ["dry_bulb_temperature", "relative_humidity", "global_horizontal_radiation"]
+# Optional fields taken from the observed source year instead of the reference EPW. They carry no
+# climate-change signal. Infrared is computed from the morphed state, see horizontal_infrared().
+SOURCE_YEAR_FIELDS = ["wind_speed", "wind_direction", "total_sky_cover", "opaque_sky_cover",
+                      "horizontal_infrared_radiation"]
 DERIVED_FIELDS = ["dew_point_temperature", "direct_normal_radiation", "diffuse_horizontal_radiation"]
 BR_A = 8.0
 BR_B = 0.586
@@ -312,6 +316,23 @@ def boland_ridley_diffuse_fraction(ghi: float, cos_zenith: float, dayofyear: int
     return max(0.05, min(1.0, kd))
 
 
+def horizontal_infrared(dry_bulb_c: float, dew_point_c: float, opaque_tenths: float) -> float:
+    """Sky infrared on a horizontal surface, W/m2: the EnergyPlus default model.
+
+    Clear-sky emissivity of Clark & Allen (1978) with the cloud correction of Walton (1983);
+    see "Sky Radiation Modeling" in the EnergyPlus Engineering Reference.
+    """
+    n = max(0.0, min(10.0, float(opaque_tenths)))
+    clear = 0.787 + 0.764 * math.log((float(dew_point_c) + 273.15) / 273.0)
+    emissivity = clear * (1.0 + 0.0224 * n - 0.0035 * n ** 2 + 0.00028 * n ** 3)
+    return max(0.0, min(1.0, emissivity)) * 5.6697e-8 * (float(dry_bulb_c) + 273.15) ** 4
+
+
+def _valid(rec: Dict[str, Any], name: str, low: float, high: float) -> bool:
+    value = rec.get(name)
+    return value is not None and pd.notna(value) and low <= float(value) <= high
+
+
 def solar_zenith_from_record(rec: Dict[str, Any]) -> float:
     if "solar_zenith_deg" in rec and pd.notna(rec.get("solar_zenith_deg")):
         return float(rec["solar_zenith_deg"])
@@ -361,6 +382,9 @@ def overlay_morphed_fields(
         "global_horizontal_radiation",
         "wind_speed",
         "wind_direction",
+        "total_sky_cover",
+        "opaque_sky_cover",
+        "horizontal_infrared_radiation",
     }
     unknown = morphed - allowed
     if unknown:
@@ -377,6 +401,8 @@ def overlay_morphed_fields(
     if "wind_direction" in morphed and "wind_dir_deg" not in completed.columns:
         raise ValidationError("wind_direction morph requested but completed table lacks wind_dir_deg")
 
+    # Hours without an observation keep the reference value and are counted.
+    kept = {"wind": 0, "sky cover": 0}
     for i, r in enumerate(completed.itertuples(index=False)):
         rec = r._asdict()
         ref = rows[i]
@@ -403,10 +429,34 @@ def overlay_morphed_fields(
             ref[FIELD_INDEX["global_horizontal_radiation"]] = f"{ghi:.0f}"
             ref[FIELD_INDEX["direct_normal_radiation"]] = f"{dni:.0f}"
             ref[FIELD_INDEX["diffuse_horizontal_radiation"]] = f"{dhi:.0f}"
-        if "wind_speed" in morphed:
+        # The completion step replaces missing wind by constants, so check the raw columns if present.
+        wind_ok = (("sfcWind" not in rec or pd.notna(rec["sfcWind"]))
+                   and ("windDir" not in rec or pd.notna(rec["windDir"])))
+        if morphed & {"wind_speed", "wind_direction"} and not wind_ok:
+            kept["wind"] += 1
+        if "wind_speed" in morphed and wind_ok:
             ref[FIELD_INDEX["wind_speed"]] = f"{max(0.0, float(rec['wind_speed_ms'])):.1f}"
-        if "wind_direction" in morphed:
+        if "wind_direction" in morphed and wind_ok:
             ref[FIELD_INDEX["wind_direction"]] = f"{float(rec['wind_dir_deg']) % 360.0:.0f}"
+        if morphed & {"total_sky_cover", "opaque_sky_cover"}:
+            if _valid(rec, "total_sky_cover_tenths", 0, 10) and _valid(rec, "opaque_sky_cover_tenths", 0, 10):
+                if "total_sky_cover" in morphed:
+                    ref[FIELD_INDEX["total_sky_cover"]] = f"{float(rec['total_sky_cover_tenths']):.0f}"
+                if "opaque_sky_cover" in morphed:
+                    ref[FIELD_INDEX["opaque_sky_cover"]] = f"{float(rec['opaque_sky_cover_tenths']):.0f}"
+            else:
+                kept["sky cover"] += 1
+        if "horizontal_infrared_radiation" in morphed:
+            ref[FIELD_INDEX["horizontal_infrared_radiation"]] = "{:.0f}".format(horizontal_infrared(
+                float(ref[FIELD_INDEX["dry_bulb_temperature"]]),
+                float(ref[FIELD_INDEX["dew_point_temperature"]]),
+                float(ref[FIELD_INDEX["opaque_sky_cover"]])))
+    for name, hours in kept.items():
+        if hours:
+            warnings.append(f"Source-year {name} missing in {hours} hours; reference EPW values kept there.")
+    if "horizontal_infrared_radiation" in morphed:
+        warnings.append("Horizontal infrared computed from output dry bulb, dew point and opaque sky cover "
+                        "(EnergyPlus default: Clark & Allen with Walton cloud correction).")
     return rows, warnings
 
 
@@ -538,7 +588,7 @@ def validate_rows(
             errors.append(f"Sky cover outside EPW 0-10 scale at row {i}: total={t}, opaque={o}")
             break
         if o > t:
-            if inherited_sky and o == ro and t == rt:
+            if o == ro and t == rt:
                 inherited_sky_violations += 1
             else:
                 errors.append(f"Opaque sky cover exceeds total sky cover at row {i}: opaque={o}, total={t}")
@@ -767,7 +817,8 @@ def main() -> int:
                 "pipeline_version": args.pipeline_version,
                 "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             },
-            "field_policy": FIELD_POLICY,
+            "field_policy": {f: ("source_year" if f in SOURCE_YEAR_FIELDS and f in morphed_fields else p)
+                             for f, p in FIELD_POLICY.items()},
             "morphed_fields": morphed_fields,
             "derived_fields": DERIVED_FIELDS,
             "inherited_fields": inherited_fields,
@@ -776,7 +827,7 @@ def main() -> int:
             "typical_extreme_periods_policy": "inherit_reference",
             "pressure_policy": "inherit_reference",
             "solar_radiation_policy": "morph_ghi_from_rsds_and_derive_dhi_dni_boland_ridley",
-            "sky_cover_policy": "inherit_reference",
+            "sky_cover_policy": "source_year" if "total_sky_cover" in morphed_fields else "inherit_reference",
             "validation": {"passed": not errors, "errors": errors, "warnings": warnings, "diagnostics": diagnostics},
         }
         if errors:
@@ -785,6 +836,7 @@ def main() -> int:
             meta_path.parent.mkdir(parents=True, exist_ok=True)
             meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             write_validation_markdown(report_path, metadata)
+            output_epw.unlink(missing_ok=True)
             raise ValidationError("; ".join(errors[:8]))
         write_epw(output_epw, output_header, output_rows)
         output_epw.with_suffix(output_epw.suffix + ".metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")

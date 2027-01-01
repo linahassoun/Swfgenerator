@@ -151,7 +151,7 @@ def main() -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--refresh-station-catalog", action="store_true", help="Refresh frontend/data/stations_catalog.json from CH2025 STAC before the batch run.")
     p.add_argument("--cloudcover-mode", choices=["auto", "skip", "required"], default="auto", help="Fetch/merge cloud cover before candidate generation. auto = try the station's visual observations (then satellite CFC if --cloudcover-satellite is given), then fallback; required = fail if no enabled source works; skip = do not run cloud-cover auxiliary layer.")
-    p.add_argument("--cloudcover-satellite", action="store_true", help="Also try satellite-derived Cloud Fractional Cover (CFC) for stations without visual cloud observations. Off by default: the CFC download is about 27 GB, needs 'pip install xarray netCDF4', covers 2004-2020 only, and in the checked runs the cloud columns never reached the EPW or DDY files.")
+    p.add_argument("--cloudcover-satellite", action="store_true", help="Also try satellite-derived Cloud Fractional Cover (CFC) for stations without visual cloud observations. Off by default: the CFC download is about 27 GB, needs 'pip install xarray netCDF4', and covers 2004-2020 only.")
     p.add_argument("--cloudcover-granularity", default="d", choices=["h", "d", "m", "y"], help="Granularity for visual-observation cloud-cover fetch; default daily.")
     p.add_argument("--cfc-frequency", default="h", choices=["h", "d", "m", "y"], help="Satellite CFC frequency. Hourly CFC is attempted as monthly NetCDF assets.")
     p.add_argument("--cfc-max-files", type=int, default=0, help="Safety cap for satellite CFC downloads; 0 = no cap.")
@@ -170,7 +170,14 @@ def main() -> int:
                    help="XMY selector set(s) to run. cdh-windows = --profiles (unchanged default).")
     p.add_argument("--station-elevation-m", type=float, default=None,
                    help="Used by the heat-dimensions set for the >=800 m local hot-day base.")
+    p.add_argument("--epw-sky-wind", choices=["source-year", "reference"], default="source-year",
+                   help="Wind, sky cover and horizontal infrared in the EPWs: from the observed source year "
+                        "(infrared computed from the morphed state), or inherited from the reference EPW.")
     args = p.parse_args()
+    epw_fields = ["dry_bulb_temperature", "relative_humidity", "global_horizontal_radiation"]
+    if args.epw_sky_wind == "source-year":
+        epw_fields += ["wind_speed", "wind_direction", "total_sky_cover", "opaque_sky_cover",
+                       "horizontal_infrared_radiation"]
 
     stations = [s.lower() for s in split_csv(args.stations)]
     gwls = [g.lower() for g in split_csv(args.gwls)]
@@ -259,7 +266,7 @@ def main() -> int:
                                 else:
                                     ok_merge = run_optional([py(), "04d_merge_cloudcover_to_hourly_obs_v4.py",
                                         "--hourly-obs", hourly_base, "--cloudcover", cloud_parsed,
-                                        "--output", hourly_cloud, "--method", "linear", "--opaque-policy", "equal_total",
+                                        "--output", hourly_cloud, "--method", "daily", "--opaque-policy", "equal_total",
                                         "--output-format", "csv"], args.dry_run)
                                     if not ok_merge:
                                         cloud_errors.append("visual cloud-cover merge failed")
@@ -410,6 +417,7 @@ def main() -> int:
                         "--scenario-label", target_state,
                         "--gwl-label", target_state,
                         "--method-label", "reference_based_morphed_epw",
+                        "--morphed-fields", ",".join(epw_fields),
                     ], args.dry_run)
                     epw_files[key] = epw
 

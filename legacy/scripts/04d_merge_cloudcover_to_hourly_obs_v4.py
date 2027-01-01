@@ -91,6 +91,33 @@ def cloudcover_to_epw_tenths(value: Any) -> float:
     return float(max(0.0, min(10.0, round(out))))
 
 
+def series_to_epw_tenths(values: pd.Series, unit: str) -> pd.Series:
+    """Convert with the unit of the WHOLE series, so that e.g. 5 % is not read as 5 oktas."""
+    factor = {"oktas_0_8": 10.0 / 8.0, "tenths_0_10": 1.0, "percent_0_100": 0.1}.get(unit)
+    if factor is None:
+        return pd.Series(99.0, index=values.index)
+    v = pd.to_numeric(values, errors="coerce")
+    out = (v * factor).round().clip(0, 10)
+    return out.where(v.notna() & (v >= 0), 99.0)
+
+
+def build_daily_cloud_series(cloud: pd.DataFrame, hourly_dt: pd.Series) -> pd.Series:
+    """Give every hour the cloud cover of its own calendar day (MeteoSwiss publishes daily means).
+
+    Days without a value are interpolated between neighbouring days, for gaps of up to 3 days.
+    """
+    col = "datetime_local_std" if "datetime_local_std" in cloud.columns else "datetime"
+    day = pd.to_datetime(cloud[col], errors="coerce").dt.normalize()
+    raw = pd.to_numeric(cloud["cloudcover_raw"], errors="coerce")
+    daily = raw.groupby(day).mean().dropna().sort_index()
+    if daily.empty:
+        raise ValueError("No valid cloudcover records after datetime/value parsing.")
+    daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq="D"))
+    daily = daily.interpolate(limit=3, limit_area="inside")
+    target = pd.to_datetime(hourly_dt, errors="coerce").dt.normalize()
+    return pd.Series(daily.reindex(pd.DatetimeIndex(target)).to_numpy(), index=hourly_dt.index)
+
+
 def build_hourly_cloud_series(cloud: pd.DataFrame, hourly_dt: pd.Series, method: str, max_gap_hours: float | None) -> pd.Series:
     if "datetime_local_std" in cloud.columns:
         cloud_dt = pd.to_datetime(cloud["datetime_local_std"], errors="coerce")
@@ -172,7 +199,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--hourly-obs", required=True)
     p.add_argument("--cloudcover", required=True)
     p.add_argument("--output", required=True)
-    p.add_argument("--method", choices=["linear", "nearest", "ffill"], default="linear")
+    p.add_argument("--method", choices=["daily", "linear", "nearest", "ffill"], default="linear")
     p.add_argument("--max-gap-hours", type=float, default=None, help="Optional maximum allowed distance to nearest cloud observation; otherwise keep all interpolated hours.")
     p.add_argument("--opaque-policy", choices=["equal_total", "missing"], default="equal_total")
     p.add_argument("--output-format", choices=["csv", "parquet"], default="csv")
@@ -194,11 +221,14 @@ def main() -> int:
         hourly_dt = pd.to_datetime(hourly[dt_col], errors="coerce")
 
         log("[2/4] Interpolating cloud cover onto hourly backbone ...")
-        cloud_hourly = build_hourly_cloud_series(cloud, hourly_dt, args.method, args.max_gap_hours)
+        if args.method == "daily":
+            cloud_hourly = build_daily_cloud_series(cloud, hourly_dt)
+        else:
+            cloud_hourly = build_hourly_cloud_series(cloud, hourly_dt, args.method, args.max_gap_hours)
         unit_guess = infer_unit(cloud["cloudcover_raw"])
         hourly["cloudcover_interpolated"] = cloud_hourly
         hourly["cloudcover_unit_guess"] = unit_guess
-        hourly["total_sky_cover_tenths"] = hourly["cloudcover_interpolated"].apply(cloudcover_to_epw_tenths)
+        hourly["total_sky_cover_tenths"] = series_to_epw_tenths(hourly["cloudcover_interpolated"], unit_guess)
         if args.opaque_policy == "equal_total":
             hourly["opaque_sky_cover_tenths"] = hourly["total_sky_cover_tenths"]
         else:

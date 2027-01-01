@@ -126,7 +126,11 @@ def score_cloud_column(name: str, series: pd.Series) -> int:
         score += 30
     if n in {"n", "nto", "nht", "clt", "cfc"}:
         score += 40
+    if n.startswith("nto000"):  # MeteoSwiss total cloud cover, mean in %
+        score += 100
     numeric = pd.to_numeric(series, errors="coerce")
+    if set(numeric.dropna().unique()) <= {0, 1}:  # yes/no flags such as nto008d0 "dark day"
+        return -100
     valid_frac = 1.0 - float(numeric.isna().mean()) if len(numeric) else 0.0
     if valid_frac > 0.5:
         score += 10

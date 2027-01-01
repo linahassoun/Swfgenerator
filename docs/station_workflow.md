@@ -49,10 +49,14 @@ own visual observations (cheap), then a fallback. Satellite-derived cloud cover 
 default**; enable it with `run_batch_pipeline_v4_1.py --cloudcover-satellite`. It needs
 `pip install xarray netCDF4`, downloads about 27 GB of NetCDF files, and covers 2004-2020 only.
 
-In the runs checked so far (SMA with visual observations, REH without), the sky cover and
-horizontal infrared in the final EPW were identical to the reference EPW. The cloud columns
-appear in the intermediate tables and in the dashboard's cloud chart, not in the EPW or
-DDY files, and the selection of FRY and XMY years does not use them. A station without any
+Wind, sky cover and horizontal infrared in the EPW come from the observed source year
+(`--epw-sky-wind source-year`, the default). MeteoSwiss publishes visual cloud observations as
+daily means, so all hours of a day get that day's value. Infrared is computed from the morphed
+dry bulb and dew point and the sky cover with the EnergyPlus default model (Clark & Allen, with
+Walton's cloud correction). None of these fields carries a CH2025 signal. Hours without an
+observation keep the reference value; the count is in the EPW validation report. Use
+`--epw-sky-wind reference` for the earlier behaviour. The selection of FRY and XMY years does
+not use these fields. A station without any
 cloud source is tried once per run, not once per GWL.
 
 ## Known limits

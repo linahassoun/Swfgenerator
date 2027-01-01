@@ -205,6 +205,18 @@ def parse_meteoswiss_datetime(series: pd.Series) -> pd.Series:
     return dt
 
 
+# MeteoSwiss changed the interval behind an hourly timestamp on 2018-01-01:
+#   until 2017: value stamped h covers about (h-1):40 to h:40
+#   from 2018 : value stamped h covers (h-1):00 to h:00
+# Labels are harmonised so that hour h always means "the hour starting at h", which the
+# EPW writer stores as EPW hour h+1. Only values from 2018 onwards need to move (by -1 h).
+HOURLY_DEFINITION_CHANGE_UTC = pd.Timestamp("2018-01-01 00:00", tz="UTC")
+
+
+def harmonize_hour_labels(dt_utc: pd.Series) -> pd.Series:
+    return dt_utc.where(~(dt_utc > HOURLY_DEFINITION_CHANGE_UTC), dt_utc - pd.Timedelta(hours=1))
+
+
 def build_datetime_series(df: pd.DataFrame, datetime_col: Optional[str], date_col: Optional[str], time_col: Optional[str]) -> pd.Series:
     if datetime_col:
         return parse_meteoswiss_datetime(df[datetime_col])
@@ -250,7 +262,8 @@ def parse_hourly_file(
     detected_horizir_col = find_column(df_raw, "horizIR", explicit_name=horizir_col)
     detected_cloudcover_col = find_column(df_raw, "cloudcover", explicit_name=cloudcover_col)
 
-    dt_utc = build_datetime_series(df_raw, detected_datetime_col, detected_date_col, detected_time_col)
+    dt_utc = harmonize_hour_labels(
+        build_datetime_series(df_raw, detected_datetime_col, detected_date_col, detected_time_col))
     dt_local_std = dt_utc + pd.to_timedelta(local_utc_offset_hours, unit="h")
 
     df_std = pd.DataFrame(
@@ -318,7 +331,7 @@ def parse_hourly_file(
         "station_id": station_id.lower(),
         "used_datetime_strategy": "datetime_col" if detected_datetime_col else "date_plus_time",
         "timezone_reference": "UTC",
-        "hourly_timestamp_semantics": "end_of_interval",
+        "hourly_timestamp_semantics": "hour_start_harmonised (values from 2018 shifted by -1 h)",
         "local_time_policy": "local_standard_time_no_dst",
         "local_utc_offset_hours": local_utc_offset_hours,
         "datetime_na_rows_dropped": datetime_na_before_drop,

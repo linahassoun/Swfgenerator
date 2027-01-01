@@ -108,6 +108,13 @@ def solar_position_simple(dt_local_std: pd.Timestamp, latitude_deg: float, longi
     return zen, max(0.0, cos_zen), solar_altitude
 
 
+def interval_centre_minutes(source_year: Any) -> int:
+    """Minutes from hour label to the centre of the averaging interval (see script 04)."""
+    if source_year is None or pd.isna(source_year):
+        return 30
+    return 30 if int(source_year) >= 2018 else 10
+
+
 def extraterrestrial_normal_irradiance(dayofyear: int) -> float:
     return 1367.0 * (1.0 + 0.033 * math.cos(2 * math.pi * int(dayofyear) / 365.0))
 
@@ -215,7 +222,8 @@ def main() -> int:
             rh = max(0.0, min(100.0, float(r["hurs"])))
             ghi = max(0.0, float(r["rsds"]))
             dew = compute_dew_point_c(tas, rh)
-            zen, cos_zen, solar_alt = solar_position_simple(dt, lat, lon, tz)
+            dt_sun = dt + pd.Timedelta(minutes=interval_centre_minutes(r.get("source_year")))
+            zen, cos_zen, solar_alt = solar_position_simple(dt_sun, lat, lon, tz)
             # Prefer observed DHI if passed through, otherwise decompose GHI.
             if has_dhi_obs and pd.notna(r.get("dhi_obs")):
                 dhi = max(0.0, float(r["dhi_obs"]))
